@@ -35,10 +35,11 @@ Wildberries, отобранных в тестовую базу. Если тов�
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-# либо: pip install -e .   (установит пакет и команду asdama-finder)
+pip install -e .                   # установит пакет, команду asdama-finder и зависимости
 ```
 
+> Альтернатива: `pip install -r requirements.txt` и запуск через
+> `PYTHONPATH=src python -m asdama_finder.cli ...`.
 > `numpy` намеренно закреплён `<2`: torch 2.2.x несовместим с numpy 2.x.
 
 Проверка окружения:
