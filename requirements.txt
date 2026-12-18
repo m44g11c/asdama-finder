@@ -1,0 +1,8 @@
+# Прототип работает на Python 3.9+.
+# Установка:  python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+numpy>=1.23,<2          # torch 2.2.x несовместим с numpy 2.x
+pillow>=9.0
+requests>=2.28
+pyyaml>=6.0
+torch>=2.0,<2.3
+open_clip_torch>=2.20

@@ -1,0 +1,8 @@
+query,expected
+demo_queries/query_00.jpg,demo00
+demo_queries/query_01.jpg,demo01
+demo_queries/query_02.jpg,demo02
+demo_queries/query_03.jpg,demo03
+demo_queries/query_04.jpg,demo04
+demo_queries/query_amb.jpg,demo00
+demo_queries/query_none.jpg,none

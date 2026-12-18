@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asdama-finder"
+version = "0.1.0"
+description = "Прототип поиска игрушек ASDAMA по фотографии (Wildberries)"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23,<2",
+    "pillow>=9.0",
+    "requests>=2.28",
+    "pyyaml>=6.0",
+    "torch>=2.0,<2.3",
+    "open_clip_torch>=2.20",
+]
+
+[project.scripts]
+asdama-finder = "asdama_finder.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,18 @@
+# Список ссылок на карточки Wildberries, отобранные ВРУЧНУЮ (100–150 штук).
+# По одной ссылке на строку. Пустые строки и строки с # игнорируются.
+#
+# Как отобрать:
+#   1. Откройте каталог ASDAMA:
+#      https://www.wildberries.ru/catalog/zdorove/ozdorovlenie/tags/asdama
+#   2. Пройдите по 100–150 карточек игрушек и скопируйте ссылки вида
+#      https://www.wildberries.ru/catalog/<Артикул>/detail.aspx
+#      (или короткие ссылки — скрипт сам достанет артикул).
+#   3. Вставьте их сюда по одной на строку и сохраните файл.
+#
+# Примеры (замените на свои):
+# https://www.wildberries.ru/catalog/123456789/detail.aspx
+# https://www.wildberries.ru/catalog/987654321/detail.aspx
+#
+# После заполнения:
+#   python -m asdama_finder.cli fetch --links catalog_links.txt
+#   python -m asdama_finder.cli index

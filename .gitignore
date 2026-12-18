@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+data/images/
+data/index/
+data/catalog.json
+!data/.gitkeep
+.DS_Store
+*.egg-info/
+.pytest_cache/
+.claude/settings.local.json

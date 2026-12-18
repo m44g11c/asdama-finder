@@ -1,0 +1,32 @@
+[
+  {
+    "file": "demo_assets/raw/00.jpg",
+    "term": "wooden building blocks",
+    "title": "File:Wooden blocks on a Concrete shelf the Yale School of Architecture, 2018.jpg",
+    "license": "CC BY-SA 4.0"
+  },
+  {
+    "file": "demo_assets/raw/01.jpeg",
+    "term": "toy drum",
+    "title": "File:Boy with Toy Drum 1937 454.jpeg",
+    "license": "Public domain"
+  },
+  {
+    "file": "demo_assets/raw/02.jpg",
+    "term": "alphabet blocks",
+    "title": "File:Alphabet Blocks.jpg",
+    "license": "CC BY-SA 4.0"
+  },
+  {
+    "file": "demo_assets/raw/03.jpg",
+    "term": "wooden puzzle",
+    "title": "File:Wooden cube puzzle man.jpg",
+    "license": "CC BY-SA 4.0"
+  },
+  {
+    "file": "demo_assets/raw/04.png",
+    "term": "toy boat",
+    "title": "File:Children playing with toy boats - To Pass the Time, c1897.png",
+    "license": "Public domain"
+  }
+]
