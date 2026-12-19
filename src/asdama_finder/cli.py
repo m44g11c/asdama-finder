@@ -13,7 +13,11 @@ import argparse
 import csv
 import os
 import sys
+import warnings
 from typing import List, Optional
+
+# urllib3 на старом системном LibreSSL ругается — это не наша проблема, глушим.
+warnings.filterwarnings("ignore", message=".*urllib3 v2 only supports OpenSSL.*")
 
 from .catalog import Catalog
 from .config import load_config
@@ -41,6 +45,30 @@ def cmd_fetch(args) -> int:
     links = read_links(args.links)
     print(f"Ссылок к обработке: {len(links)}")
     fetch_catalog(cfg, links)
+    return 0
+
+
+def cmd_discover(args) -> int:
+    from .fetch import discover_nmids, fetch_catalog, write_links
+
+    cfg = load_config(args.config)
+    print(f"Ищу карточки WB по запросу «{args.query}» (до {args.limit})...")
+    try:
+        ids = discover_nmids(cfg, args.query, args.limit)
+    except RuntimeError as exc:
+        print(f"Не удалось: {exc}")
+        print("Поиск WB может быть недоступен в вашей сети — тогда впишите ссылки вручную.")
+        return 3
+    if not ids:
+        print("Ничего не найдено.")
+        return 3
+    write_links(ids, args.out)
+    print(f"Готово: {len(ids)} ссылок -> {args.out}")
+    print("Проверьте/подрежьте файл до 100–150 карточек, затем:")
+    print(f"  python -m asdama_finder.cli fetch --links {args.out}")
+    if args.fetch:
+        print("Запускаю fetch...")
+        fetch_catalog(cfg, ids)
     return 0
 
 
@@ -186,6 +214,13 @@ def build_parser() -> argparse.ArgumentParser:
     f = sub.add_parser("fetch", help="выгрузить карточки WB по списку ссылок")
     f.add_argument("--links", default="catalog_links.txt")
     f.set_defaults(func=cmd_fetch)
+
+    dc = sub.add_parser("discover", help="авто-подбор ссылок WB по запросу (вместо ручного ввода)")
+    dc.add_argument("--query", default="asdama", help="поисковый запрос (по умолчанию asdama)")
+    dc.add_argument("--limit", type=int, default=150, help="сколько карточек максимум (100–150)")
+    dc.add_argument("--out", default="catalog_links.txt", help="куда сохранить ссылки")
+    dc.add_argument("--fetch", action="store_true", help="сразу запустить fetch по найденным ссылкам")
+    dc.set_defaults(func=cmd_discover)
 
     i = sub.add_parser("index", help="построить индекс эмбеддингов")
     i.set_defaults(func=cmd_index)

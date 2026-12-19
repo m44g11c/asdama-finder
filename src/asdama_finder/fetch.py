@@ -34,6 +34,13 @@ UA = (
 # Список корзин WB, которые пробуем, если не удалось определить корзину иначе.
 DEFAULT_BASKETS = list(range(1, 31))
 
+# Эндпоинты поиска WB (разные версии/хосты — пробуем по очереди).
+SEARCH_ENDPOINTS = [
+    "https://search.wb.ru/exactmatch/ru/common/v9/search",
+    "https://search.wb.ru/exactmatch/ru/common/v4/search",
+    "https://u-search.wb.ru/exactmatch/ru/common/v4/search",
+]
+
 
 def parse_nmid(text: str) -> Optional[str]:
     """Достаёт nmID (артикул) из ссылки WB.
@@ -152,3 +159,76 @@ def fetch_catalog(cfg: Config, links: List[str], log=print) -> Catalog:
     catalog.save(cfg.catalog_path)
     log(f"Готово: {len(catalog)} карточек -> {cfg.catalog_path}")
     return catalog
+
+
+# --------------------------------------------------------------------------- #
+# Автоматический подбор карточек через поиск WB (опционально, вместо ручного) #
+# --------------------------------------------------------------------------- #
+def _search_once(session: requests.Session, query: str, cfg: Config, page: int, limit: int):
+    """Один запрос к поиску WB. Перебирает эндпоинты, возвращает data.products."""
+    params = {
+        "query": query,
+        "resultset": "catalog",
+        "limit": limit,
+        "dest": cfg.dest,
+        "spp": 30,
+        "appType": 1,
+        "curr": "rub",
+        "lang": "ru",
+        "page": page,
+    }
+    last_exc = None
+    for url in SEARCH_ENDPOINTS:
+        try:
+            resp = session.get(url, params=params, timeout=15)
+            if resp.status_code != 200:
+                last_exc = RuntimeError(f"HTTP {resp.status_code} ({url})")
+                continue
+            data = resp.json() or {}
+            products = (data.get("data") or {}).get("products")
+            if products is None:
+                last_exc = RuntimeError(f"нет products в ответе ({url})")
+                continue
+            return products
+        except (requests.RequestException, ValueError) as exc:
+            last_exc = exc
+            continue
+    raise RuntimeError(f"Поиск WB недоступен: {last_exc}")
+
+
+def discover_nmids(cfg: Config, query: str = "asdama", limit: int = 150, log=print) -> List[str]:
+    """Возвращает список nmID из поиска WB по запросу (постранично, до limit)."""
+    session = requests.Session()
+    session.headers.update(
+        {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "ru-RU,ru;q=0.9"}
+    )
+    ids: List[str] = []
+    seen = set()
+    page = 1
+    while len(ids) < limit:
+        products = _search_once(session, query, cfg, page, 100)
+        if not products:
+            break
+        new = 0
+        for p in products:
+            nm = str(p.get("id") or "")
+            if nm and nm not in seen:
+                seen.add(nm)
+                ids.append(nm)
+                new += 1
+                if len(ids) >= limit:
+                    break
+        log(f"  страница {page}: +{new} (всего {len(ids)})")
+        if new == 0:
+            break
+        page += 1
+        time.sleep(cfg.fetch_sleep)
+    return ids[:limit]
+
+
+def write_links(ids: List[str], path: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("# Ссылки на карточки WB (авто-подбор по запросу asdama).\n")
+        fh.write("# Можно отредактировать: оставить 100–150 нужных строк.\n")
+        for nm in ids:
+            fh.write(f"https://www.wildberries.ru/catalog/{nm}/detail.aspx\n")
