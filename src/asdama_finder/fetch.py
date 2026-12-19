@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import json
 from typing import Dict, List, Optional
 
 import requests
@@ -36,10 +37,26 @@ DEFAULT_BASKETS = list(range(1, 31))
 
 # Эндпоинты поиска WB (разные версии/хосты — пробуем по очереди).
 SEARCH_ENDPOINTS = [
+    "https://search.wb.ru/exactmatch/ru/common/v13/search",
     "https://search.wb.ru/exactmatch/ru/common/v9/search",
     "https://search.wb.ru/exactmatch/ru/common/v4/search",
+    "https://u-search.wb.ru/exactmatch/ru/common/v9/search",
     "https://u-search.wb.ru/exactmatch/ru/common/v4/search",
 ]
+
+
+def _browser_headers() -> dict:
+    """Заголовки, максимально похожие на браузер (WB чувствителен к ним)."""
+    return {
+        "User-Agent": UA,
+        "Accept": "*/*",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+        "Origin": "https://www.wildberries.ru",
+        "Referer": "https://www.wildberries.ru/",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
+    }
 
 
 def parse_nmid(text: str) -> Optional[str]:
@@ -105,6 +122,7 @@ def _download_image(session: requests.Session, url: str, dest: str) -> bool:
 def fetch_catalog(cfg: Config, links: List[str], log=print) -> Catalog:
     session = requests.Session()
     session.headers.update({"User-Agent": UA, "Accept": "*/*", "Accept-Language": "ru-RU,ru;q=0.9"})
+    session.headers.update(_browser_headers())
     os.makedirs(cfg.images_dir, exist_ok=True)
 
     catalog = Catalog()
@@ -199,9 +217,7 @@ def _search_once(session: requests.Session, query: str, cfg: Config, page: int, 
 def discover_nmids(cfg: Config, query: str = "asdama", limit: int = 150, log=print) -> List[str]:
     """Возвращает список nmID из поиска WB по запросу (постранично, до limit)."""
     session = requests.Session()
-    session.headers.update(
-        {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "ru-RU,ru;q=0.9"}
-    )
+    session.headers.update(_browser_headers())
     ids: List[str] = []
     seen = set()
     page = 1
@@ -232,3 +248,61 @@ def write_links(ids: List[str], path: str) -> None:
         fh.write("# Можно отредактировать: оставить 100–150 нужных строк.\n")
         for nm in ids:
             fh.write(f"https://www.wildberries.ru/catalog/{nm}/detail.aspx\n")
+
+
+# --------------------------------------------------------------------------- #
+# Импорт карточек из JSON, собранного в браузере (если API WB заблокирован)   #
+# --------------------------------------------------------------------------- #
+def import_cards(cfg: Config, json_path: str, log=print) -> Catalog:
+    """Строит catalog.json из JSON-файла с полями id/name/link/image.
+
+    Формат (массив объектов):
+        [{"id": "123", "name": "Название", "link": "https://...",
+          "image": "https://basket.../1.webp"}, ...]
+    Поле image — ссылка на фото (скачивается) или image_path — локальный файл.
+    """
+    with open(json_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if isinstance(data, dict):
+        data = data.get("items") or data.get("cards") or []
+
+    session = requests.Session()
+    session.headers.update(_browser_headers())
+    os.makedirs(cfg.images_dir, exist_ok=True)
+
+    catalog = Catalog()
+    total = len(data)
+    for n, c in enumerate(data, 1):
+        link = c.get("link") or ""
+        nm = str(c.get("id") or parse_nmid(link) or "")
+        if not nm:
+            log(f"[{n}/{total}] пропуск (нет id)")
+            continue
+        name = c.get("name") or ""
+        img_name = f"{nm}.webp"
+        img_path = os.path.join(cfg.images_dir, img_name)
+        ok = os.path.exists(img_path)
+        if not ok:
+            src = c.get("image") or c.get("image_url")
+            if src and str(src).startswith("http"):
+                ok = _download_image(session, str(src), img_path)
+            elif c.get("image_path") and os.path.exists(c["image_path"]):
+                with open(c["image_path"], "rb") as fsrc, open(img_path, "wb") as fdst:
+                    fdst.write(fsrc.read())
+                ok = True
+        if not ok:
+            log(f"[{n}/{total}] {nm}: фото не загружено (заполните вручную {img_name})")
+        catalog.append(
+            CatalogItem(
+                id=nm,
+                name=name,
+                brand=c.get("brand", ""),
+                link=link or f"https://www.wildberries.ru/catalog/{nm}/detail.aspx",
+                image=img_name,
+                source=json_path,
+            )
+        )
+        log(f"[{n}/{total}] {nm}: {name[:60]}")
+    catalog.save(cfg.catalog_path)
+    log(f"Готово: {len(catalog)} карточек -> {cfg.catalog_path}")
+    return catalog

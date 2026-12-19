@@ -80,6 +80,15 @@ python -m asdama_finder.cli discover --query asdama --limit 150 --fetch
 > чтобы в тестовую базу попали именно игрушки ASDAMA. Если поиск WB недоступен
 > в вашей сети, вернитесь к ручному вводу ссылок.
 
+**Если WB блокирует запросы (403).** Соберите карточки прямо в браузере —
+он грузит Wildberries как обычный пользователь. Готовые JS-сниппеты и команда
+`import` описаны в `docs/collect_from_browser.md`:
+
+```bash
+python -m asdama_finder.cli import cards.json   # JSON, скопированный из консоли браузера
+python -m asdama_finder.cli index
+```
+
 ### Шаг 2. Выгрузить карточки
 
 ```bash

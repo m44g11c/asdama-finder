@@ -72,6 +72,17 @@ def cmd_discover(args) -> int:
     return 0
 
 
+def cmd_import(args) -> int:
+    from .fetch import import_cards
+
+    cfg = load_config(args.config)
+    if not os.path.exists(args.json):
+        print(f"Нет файла: {args.json}")
+        return 2
+    import_cards(cfg, args.json)
+    return 0
+
+
 def cmd_index(args) -> int:
     cfg = load_config(args.config)
     catalog = Catalog.load(cfg.catalog_path)
@@ -221,6 +232,10 @@ def build_parser() -> argparse.ArgumentParser:
     dc.add_argument("--out", default="catalog_links.txt", help="куда сохранить ссылки")
     dc.add_argument("--fetch", action="store_true", help="сразу запустить fetch по найденным ссылкам")
     dc.set_defaults(func=cmd_discover)
+
+    im = sub.add_parser("import", help="импорт карточек из JSON, собранного в браузере")
+    im.add_argument("json", help="путь к JSON с карточками")
+    im.set_defaults(func=cmd_import)
 
     i = sub.add_parser("index", help="построить индекс эмбеддингов")
     i.set_defaults(func=cmd_index)
