@@ -3,6 +3,11 @@
 Ключевая идея: и фото из карточки, и «живое» фото из отзыва кодируются одной
 и той же моделью, поэтому косинусная близость отражает сходство игрушки,
 а не совпадение пикселей.
+
+Перед кодированием с любого изображения снимается фон (rembg / U2Net) и объект
+кладётся на белый — фон карточки WB и фон комнаты на фото из отзыва не мешают
+сравнению. Шаг безусловный: флага в конфиге нет, обе стороны пайплайна
+(индекс и запрос) обрабатываются одинаково.
 """
 from __future__ import annotations
 
@@ -12,6 +17,47 @@ from typing import List, Sequence
 import numpy as np
 
 from .config import Config
+
+# Модель u2net весит ~176 МБ, поэтому сессия rembg — одна на весь процесс.
+# CPUExecutionProvider явно: с дефолтным CoreML-провайдером macOS печатает в
+# stderr «Context leak detected, CoreAnalytics returned false», да ещё и
+# инициализируется в ~5 раз дольше. На CPU u2net и так быстрый (~0.4 с/фото).
+_REMBG_SESSION = None
+
+
+def _rembg_session():
+    global _REMBG_SESSION
+    if _REMBG_SESSION is None:
+        try:
+            from rembg import new_session
+        except ImportError as exc:  # pragma: no cover - зависит от окружения
+            raise RuntimeError(
+                "Для удаления фона нужен rembg. Установите: pip install 'rembg[cpu]'"
+            ) from exc
+        _REMBG_SESSION = new_session("u2net", providers=["CPUExecutionProvider"])
+    return _REMBG_SESSION
+
+
+def _on_white(cutout):
+    """rembg отдаёт RGBA с прозрачным фоном — кладём объект на белый и делаем RGB.
+
+    Наивно конвертировать в RGB нельзя: прозрачные пиксели сохраняют исходный
+    цвет фона, и он вернётся в картинку.
+    """
+    from PIL import Image
+
+    if cutout.mode != "RGBA":
+        cutout = cutout.convert("RGBA")
+    canvas = Image.new("RGBA", cutout.size, (255, 255, 255, 255))
+    canvas.alpha_composite(cutout)
+    return canvas.convert("RGB")
+
+
+def remove_background(image):
+    """Убирает фон (rembg / U2Net) -> RGB-картинка объекта на белом фоне."""
+    from rembg import remove
+
+    return _on_white(remove(image, session=_rembg_session()))
 
 
 def _resolve_device(pref: str) -> str:
@@ -66,16 +112,22 @@ class ClipEmbedder:
                 out.append(feats.cpu().numpy())
         return np.concatenate(out, axis=0).astype(np.float32)
 
-    def encode_paths(self, paths: Sequence[str], batch_size: int = 16) -> np.ndarray:
-        """Кодирует список путей к изображениям -> матрица (N, D), нормированная."""
+    def encode_paths(self, paths: Sequence[str], batch_size: int = 16, progress=None) -> np.ndarray:
+        """Кодирует список путей к изображениям -> матрица (N, D), нормированная.
+
+        progress — необязательный объект с методом update(n): показывает ход
+        кодирования (см. asdama_finder.ui.ProgressBar).
+        """
         from PIL import Image
 
         self._ensure_model()
         tensors = []
-        for path in paths:
+        for i, path in enumerate(paths, 1):
             with Image.open(path) as img:
-                img = img.convert("RGB")
-                tensors.append(self._preprocess(img).unsqueeze(0))
+                rgb = remove_background(img.convert("RGB"))
+                tensors.append(self._preprocess(rgb).unsqueeze(0))
+            if progress is not None:
+                progress.update(i)
         # группируем в батчи
         batched = [self._torch.cat(tensors[i : i + batch_size]) for i in range(0, len(tensors), batch_size)]
         return self._encode_tensors(batched)
@@ -83,7 +135,8 @@ class ClipEmbedder:
     def encode_pil(self, image) -> np.ndarray:
         """Кодирует одно изображение PIL -> (1, D)."""
         self._ensure_model()
-        tensor = self._preprocess(image.convert("RGB")).unsqueeze(0)
+        rgb = remove_background(image.convert("RGB"))
+        tensor = self._preprocess(rgb).unsqueeze(0)
         return self._encode_tensors([tensor])
 
 
@@ -106,8 +159,15 @@ class HashEmbedder:
         v = rng.standard_normal(self.dim).astype(np.float32)
         return v / (np.linalg.norm(v) + 1e-9)
 
-    def encode_paths(self, paths: Sequence[str], batch_size: int = 16) -> np.ndarray:
-        return np.stack([self._vec(p) for p in paths]).astype(np.float32)
+    def encode_paths(self, paths: Sequence[str], batch_size: int = 16, progress=None) -> np.ndarray:
+        if progress is not None:
+            progress.set_total(len(paths))
+        out = []
+        for i, p in enumerate(paths, 1):
+            out.append(self._vec(p))
+            if progress is not None:
+                progress.update(i)
+        return np.stack(out).astype(np.float32)
 
     def encode_pil(self, image) -> np.ndarray:  # pragma: no cover - заглушка
         raise NotImplementedError("HashEmbedder не умеет кодировать PIL")

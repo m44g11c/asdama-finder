@@ -21,7 +21,8 @@ Wildberries, отобранных в тестовую базу. Если тов�
    из карточки).
 3. **Поиск** — косинусная близость запроса ко всем векторам каталога.
 4. **Решение** (пороги в `config.yaml`):
-   - `found` — лидер уверенно выше `match_min` и с отрывом ≥ `ambiguity_gap`;
+   - `found` — лидер уверенно выше `match_min` и с отрывом ≥ `ambiguity_gap`
+     до ближайшего «не-дубля» (карточки одного товара склеиваются в группу);
    - `ambiguous` — несколько кандидатов выше `ambiguous_min` и близко друг к другу
      (или один, но ниже `match_min`) → до `max_variants` вариантов;
    - `not_found` — все кандидаты ниже `ambiguous_min`.
@@ -49,6 +50,28 @@ python -m asdama_finder.cli doctor
 ```
 
 Первый запуск скачает веса CLIP (~350 МБ) в кэш HuggingFace/open_clip.
+
+`doctor` показывает состояние окружения и данных:
+
+```
+  ASDAMA Finder · проверка окружения
+  ══════════════════════════════════
+
+  Окружение
+    ✔ python       3.9.6
+    ✔ torch        2.2.2 · mps
+    ✔ open_clip    3.3.0
+    ✔ rembg        2.0.61 · u2net 176 МБ
+    ✔ CLIP-веса    в кэше HuggingFace
+
+  Данные
+    ✔ config       config.yaml
+    ✔ каталог      321 карточек · data/catalog.json
+    ✔ индекс       321 векторов · 268 групп · data/index
+    ✔ картинки     322 файлов · data/images
+
+  Готово к работе · asdama-finder search <фото>
+```
 
 ---
 
@@ -164,10 +187,46 @@ python -m asdama_finder.cli eval demo_queries/manifest.csv
 | `search.match_min` | выше — однозначное совпадение |
 | `search.ambiguous_min` | выше — кандидат в пул |
 | `search.ambiguity_gap` | минимальный отрыв лидера, чтобы не считать неоднозначным |
+| `search.duplicate_sim` | выше — две карточки считаются одним товаром (дубль); отрыв считается до ближайшего «не-дубля» |
 | `search.max_variants` | сколько вариантов показывать (по умолчанию 3) |
 
 Если промахи — поднимите `ambiguous_min`; если всё «неоднозначно» — поднимите
 `match_min` или уменьшите `ambiguity_gap`.
+
+Про дубли: в каталоге WB один товар часто лежит несколькими карточками (другой
+размер, цвет, комплект) — их эмбеддинги близки на ≥ `duplicate_sim`. Такие
+карточки склеиваются в группу при построении индекса (`data/index/clusters.txt`),
+и отрыв для решения считается до ближайшего кандидата **из другой группы**.
+Поэтому «чаэс макет цветной» 0.880 против «чаэс макет цветной большой размер»
+0.850 — это found, а не ambiguous.
+
+---
+
+## Тесты
+
+```bash
+make test
+```
+
+То же, что `.venv/bin/python scripts/run_tests.py` — свой отчёт вместо стандартного
+вывода pytest (аргументы уходят в pytest: `scripts/run_tests.py -k duplicate`):
+
+```
+  ASDAMA Finder · тесты
+  ══════════════════════
+
+  tests/test_search.py
+    ✔ test_clear_winner_among_candidates
+    ✔ test_duplicate_second_candidate_does_not_block_found
+    ...
+  tests/test_ui.py
+    ✔ test_progress_bar_reaches_100_percent
+
+  ✔ 28 passed  ·  3.8s  ·  (из 28)
+```
+
+Упавший тест печатается с трейсбеком, итог — `✘ N failed`, код возврата 1.
+`--no-color` — без ANSI. Обычный `pytest` тоже работает.
 
 ---
 

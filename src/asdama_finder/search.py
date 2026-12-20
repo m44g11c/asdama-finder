@@ -46,8 +46,17 @@ class SearchResult:
         return self.status == STATUS_NOT_FOUND
 
 
-def decide(cfg: Config, ranked: List[Ranked]) -> SearchResult:
-    """Принимает ранжированный список (idx, sim, item) и возвращает решение."""
+def decide(
+    cfg: Config,
+    ranked: List[Ranked],
+    clusters: Optional[List[int]] = None,
+) -> SearchResult:
+    """Принимает ранжированный список (idx, sim, item) и возвращает решение.
+
+    clusters — номер группы (дубля) для каждой карточки каталога. Если задан,
+    отрыв считается до ближайшего кандидата из другой группы: две карточки
+    одного товара (другой размер/цвет) не должны делать результат ambiguous.
+    """
     if not ranked:
         return SearchResult(STATUS_NOT_FOUND, reason="Каталог пуст или индекс не построен.")
 
@@ -61,20 +70,26 @@ def decide(cfg: Config, ranked: List[Ranked]) -> SearchResult:
             reason=f"Ближайшее совпадение {top:.3f} < порога {cfg.ambiguous_min:.2f}.",
         )
 
-    top1_sim = candidates[0][1]
-    second_sim = candidates[1][1] if len(candidates) > 1 else float("-inf")
-    gap = top1_sim - second_sim
+    top1 = candidates[0]
+    top1_sim = top1[1]
 
-    # 1) Несколько кандидатов.
-    if len(candidates) >= 2:
+    # Ближайший кандидат из другой группы — «не-дубль» лидера.
+    top1_cluster = clusters[top1[0]] if clusters is not None else None
+    other: Optional[Ranked] = None
+    for cand in candidates[1:]:
+        if clusters is None or clusters[cand[0]] != top1_cluster:
+            other = cand
+            break
+
+    if other is not None:
+        gap = top1_sim - other[1]
         clear_winner = top1_sim >= cfg.match_min and gap >= cfg.ambiguity_gap
         if clear_winner:
-            best = candidates[0]
             return SearchResult(
                 STATUS_FOUND,
-                items=[best[2]],
-                sims=[best[1]],
-                reason=f"Лидер {top1_sim:.3f} с отрывом {gap:.3f}.",
+                items=[top1[2]],
+                sims=[top1[1]],
+                reason=f"Лидер {top1_sim:.3f} с отрывом {gap:.3f} до ближайшего не-дубля.",
             )
         return SearchResult(
             STATUS_AMBIGUOUS,
@@ -83,19 +98,20 @@ def decide(cfg: Config, ranked: List[Ranked]) -> SearchResult:
             reason=f"Несколько близких карточек (отрыв {gap:.3f} < {cfg.ambiguity_gap:.2f}).",
         )
 
-    # 2) Единственный кандидат.
-    only = candidates[0]
+    # 2) Единственный «не-дубль»: остальные кандидаты — тот же товар.
+    duplicates = len(candidates) - 1
+    suffix = f" ({duplicates + 1} карточки того же товара в каталоге)" if duplicates else ""
     if top1_sim >= cfg.match_min:
         return SearchResult(
             STATUS_FOUND,
-            items=[only[2]],
-            sims=[only[1]],
-            reason=f"Уверенное совпадение {top1_sim:.3f}.",
+            items=[top1[2]],
+            sims=[top1[1]],
+            reason=f"Уверенное совпадение {top1_sim:.3f}{suffix}.",
         )
     return SearchResult(
         STATUS_AMBIGUOUS,
-        items=[only[2]],
-        sims=[only[1]],
+        items=[c[2] for c in candidates],
+        sims=[c[1] for c in candidates],
         reason=f"Единственный кандидат {top1_sim:.3f} ниже порога уверенности {cfg.match_min:.2f}.",
     )
 
@@ -104,4 +120,4 @@ def search(cfg: Config, index: Index, query_vector: np.ndarray) -> SearchResult:
     """Полный цикл: вектор запроса -> решение."""
     raw = index.query(query_vector, top_k=cfg.max_variants + 2)
     ranked: List[Ranked] = [(i, s, index.items[i]) for (i, s) in raw]
-    return decide(cfg, ranked)
+    return decide(cfg, ranked, index.clusters_for(cfg))

@@ -25,6 +25,8 @@ from .embed import build_embedder
 from .index import Index
 from .report import render
 from .search import search as run_search
+from . import ui
+from .ui import ProgressBar, Spinner
 
 
 def _load_index(cfg, log=print) -> Index:
@@ -79,7 +81,8 @@ def cmd_import(args) -> int:
     if not os.path.exists(args.json):
         print(f"Нет файла: {args.json}")
         return 2
-    import_cards(cfg, args.json)
+    with ProgressBar(text="Импортирую карточки", enabled=not args.no_anim) as bar:
+        import_cards(cfg, args.json, log=bar.write, progress=bar)
     return 0
 
 
@@ -91,8 +94,10 @@ def cmd_index(args) -> int:
         print("Каталог пуст. Сначала выполните fetch.")
         return 2
     embedder = build_embedder(cfg)
-    index = Index.build(cfg, catalog, embedder)
-    index.save(cfg)
+    with ProgressBar(total=len(catalog), text="Кодирую фото каталога", enabled=not args.no_anim) as bar:
+        index = Index.build(cfg, catalog, embedder, log=bar.write, progress=bar)
+        bar.set_text("Сохраняю индекс…")
+        index.save(cfg)
     print(f"Индекс сохранён: {cfg.index_dir} ({len(index)} векторов)")
     return 0
 
@@ -100,13 +105,18 @@ def cmd_index(args) -> int:
 def cmd_search(args) -> int:
     cfg = load_config(args.config)
     index = _load_index(cfg)
-    embedder = build_embedder(cfg)
     if not os.path.exists(args.image):
         print(f"Нет файла: {args.image}")
         return 2
-    vec = embedder.encode_pil(_open_image(args.image))
-    result = run_search(cfg, index, vec)
-    print(render(result, query_path=args.image, use_color=not args.no_color))
+    anim = not args.no_anim
+    color = not args.no_color
+    with Spinner("Загружаю модель CLIP…", enabled=anim, color=color):
+        embedder = build_embedder(cfg)
+    with Spinner(f"Убираю фон и кодирую {os.path.basename(args.image)}…", enabled=anim, color=color):
+        vec = embedder.encode_pil(_open_image(args.image))
+    with Spinner("Ищу в каталоге…", enabled=anim, color=color):
+        result = run_search(cfg, index, vec)
+    print(render(result, query_path=args.image, use_color=color))
     if args.debug:
         raw = index.query(vec, top_k=cfg.max_variants + 2)
         print("\n-- debug: топ близостей --")
@@ -158,27 +168,137 @@ def cmd_eval(args) -> int:
     return 0
 
 
+def _doctor_row(label: str, value: str, status: str, color: bool) -> str:
+    mark, col = {"ok": ("✔", ui.GREEN), "warn": ("⚠", ui.YELLOW), "bad": ("✘", ui.RED)}[status]
+    if not color:
+        return f"    {mark} {label:<12} {value}"
+    return f"    {col}{mark}{ui.RESET} {label:<12} {ui.DIM}{value}{ui.RESET}"
+
+
+def _doctor_section(title: str, color: bool) -> str:
+    return f"\n  {ui.BOLD}{title}{ui.RESET}" if color else f"\n  {title}"
+
+
 def cmd_doctor(args) -> int:
+    import platform
+
     cfg = load_config(args.config)
-    print("== Окружение ==")
+    color = not args.no_color
+    env_rows = []
+    data_rows = []
+
+    # --- окружение ---
+    env_rows.append(("python", platform.python_version(), "ok"))
+
     try:
         import torch
 
-        print(f"  torch {torch.__version__}  device={cfg.device}")
+        dev = cfg.device
+        if dev == "auto":
+            if torch.cuda.is_available():
+                dev = "cuda"
+            elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+                dev = "mps"
+            else:
+                dev = "cpu"
+        env_rows.append(("torch", f"{torch.__version__} · {dev}", "ok"))
     except Exception as exc:  # noqa: BLE001
-        print(f"  torch недоступен: {exc}")
-    try:
-        import open_clip  # noqa: F401
+        env_rows.append(("torch", f"недоступен: {exc}", "bad"))
 
-        print("  open_clip: ok")
+    try:
+        import open_clip
+
+        env_rows.append(("open_clip", open_clip.__version__, "ok"))
     except Exception as exc:  # noqa: BLE001
-        print(f"  open_clip недоступен: {exc}")
-    print("== Данные ==")
-    print(f"  config: {'ok' if os.path.exists('config.yaml') else 'нет config.yaml (дефолты)'}")
-    print(f"  каталог: {cfg.catalog_path} ({'есть' if os.path.exists(cfg.catalog_path) else 'нет'})")
-    print(f"  индекс:  {'есть' if Index.exists(cfg) else 'нет'}")
-    print(f"  картинки: {cfg.images_dir} ({len(os.listdir(cfg.images_dir)) if os.path.isdir(cfg.images_dir) else 0} файлов)")
-    return 0
+        env_rows.append(("open_clip", f"недоступен: {exc}", "bad"))
+
+    try:
+        import rembg
+
+        model = os.path.expanduser("~/.u2net/u2net.onnx")
+        if os.path.exists(model):
+            size = os.path.getsize(model) / 1e6
+            env_rows.append(("rembg", f"{getattr(rembg, '__version__', '?')} · u2net {size:.0f} МБ", "ok"))
+        else:
+            env_rows.append(("rembg", f"{getattr(rembg, '__version__', '?')} · u2net скачается при первом запуске", "warn"))
+    except Exception as exc:  # noqa: BLE001
+        env_rows.append(("rembg", f"недоступен: {exc}", "bad"))
+
+    hub = os.path.expanduser("~/.cache/huggingface/hub")
+    cached = os.path.isdir(hub) and any("clip" in d.lower() for d in os.listdir(hub))
+    env_rows.append((
+        "CLIP-веса",
+        "в кэше HuggingFace" if cached else "скачаются при первом запуске (~350 МБ)",
+        "ok" if cached else "warn",
+    ))
+
+    # --- данные ---
+    cfg_path = args.config or os.environ.get("ASDAMA_CONFIG", "config.yaml")
+    data_rows.append((
+        "config",
+        cfg_path if os.path.exists(cfg_path) else "нет файла — используются значения по умолчанию",
+        "ok" if os.path.exists(cfg_path) else "warn",
+    ))
+
+    catalog_count = 0
+    if os.path.exists(cfg.catalog_path):
+        try:
+            catalog_count = len(Catalog.load(cfg.catalog_path))
+            data_rows.append(("каталог", f"{catalog_count} карточек · {cfg.catalog_path}", "ok"))
+        except Exception as exc:  # noqa: BLE001
+            data_rows.append(("каталог", f"не читается: {exc}", "bad"))
+    else:
+        data_rows.append(("каталог", f"нет {cfg.catalog_path} — сначала discover/fetch", "bad"))
+
+    emb_path = os.path.join(cfg.index_dir, "embeddings.npy")
+    if os.path.exists(emb_path):
+        try:
+            import numpy as np
+
+            vectors = int(np.load(emb_path, mmap_mode="r").shape[0])
+            ids_path = os.path.join(cfg.index_dir, "ids.txt")
+            ids = sum(1 for ln in open(ids_path, encoding="utf-8") if ln.strip()) if os.path.exists(ids_path) else 0
+            clusters_path = os.path.join(cfg.index_dir, "clusters.txt")
+            groups = len({ln.strip() for ln in open(clusters_path, encoding="utf-8") if ln.strip()}) if os.path.exists(clusters_path) else 0
+            detail = f"{vectors} векторов"
+            if groups:
+                detail += f" · {groups} групп"
+            if catalog_count and vectors != catalog_count:
+                data_rows.append(("индекс", f"{detail} · расходится с каталогом ({catalog_count}) — пересоберите", "warn"))
+            else:
+                data_rows.append(("индекс", f"{detail} · {cfg.index_dir}", "ok"))
+        except Exception as exc:  # noqa: BLE001
+            data_rows.append(("индекс", f"не читается: {exc}", "bad"))
+    else:
+        data_rows.append(("индекс", f"нет {emb_path} — сначала index", "bad"))
+
+    if os.path.isdir(cfg.images_dir):
+        files = len(os.listdir(cfg.images_dir))
+        data_rows.append(("картинки", f"{files} файлов · {cfg.images_dir}", "ok" if files else "warn"))
+    else:
+        data_rows.append(("картинки", f"нет папки {cfg.images_dir}", "bad"))
+
+    # --- вывод ---
+    out = [f"  {ui.BOLD}ASDAMA Finder · проверка окружения{ui.RESET}" if color else "  ASDAMA Finder · проверка окружения"]
+    out.append(f"  {'═' * 34}")
+    for title, rows in (("Окружение", env_rows), ("Данные", data_rows)):
+        out.append(_doctor_section(title, color))
+        out.extend(_doctor_row(label, value, status, color) for label, value, status in rows)
+
+    bad = sum(1 for *_, status in env_rows + data_rows if status == "bad")
+    warn = sum(1 for *_, status in env_rows + data_rows if status == "warn")
+
+    def paint(text: str, col: str) -> str:
+        return f"{col}{text}{ui.RESET}" if color else text
+
+    if bad:
+        out.append("\n  " + paint(f"Есть проблемы: {bad}", ui.RED + ui.BOLD))
+    elif warn:
+        out.append("\n  " + paint(f"Всё на месте, но есть замечания: {warn}", ui.YELLOW))
+    else:
+        out.append("\n  " + paint("Готово к работе", ui.GREEN + ui.BOLD) + " " + paint("· asdama-finder search <фото>", ui.DIM))
+    print("\n".join(out))
+    return 1 if bad else 0
 
 
 # --------------------------------------------------------------------------- #
@@ -235,15 +355,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     im = sub.add_parser("import", help="импорт карточек из JSON, собранного в браузере")
     im.add_argument("json", help="путь к JSON с карточками")
+    im.add_argument("--no-anim", action="store_true", help="без прогресс-бара")
     im.set_defaults(func=cmd_import)
 
     i = sub.add_parser("index", help="построить индекс эмбеддингов")
+    i.add_argument("--no-anim", action="store_true", help="без прогресс-бара")
     i.set_defaults(func=cmd_index)
 
     s = sub.add_parser("search", help="найти игрушку по фотографии")
     s.add_argument("image", help="путь к фото")
     s.add_argument("--debug", action="store_true")
     s.add_argument("--no-color", action="store_true")
+    s.add_argument("--no-anim", action="store_true", help="без анимации ожидания")
     s.add_argument("--open", action="store_true", help="открыть фото найденного товара")
     s.set_defaults(func=cmd_search)
 
@@ -252,6 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
     e.set_defaults(func=cmd_eval)
 
     d = sub.add_parser("doctor", help="проверка окружения")
+    d.add_argument("--no-color", action="store_true")
     d.set_defaults(func=cmd_doctor)
     return p
 

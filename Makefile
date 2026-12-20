@@ -20,7 +20,7 @@ eval:
 	.venv/bin/python -m asdama_finder.cli eval demo_queries/manifest.csv
 
 test:
-	.venv/bin/python -m pytest -q
+	.venv/bin/python scripts/run_tests.py
 
 doctor:
 	.venv/bin/python -m asdama_finder.cli doctor

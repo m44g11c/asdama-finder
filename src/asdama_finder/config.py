@@ -22,6 +22,8 @@ DEFAULTS: Dict[str, Any] = {
         "ambiguous_min": 0.66,
         "ambiguity_gap": 0.05,
         "max_variants": 3,
+        # Близость, выше которой две карточки считаются одним товаром (дубль).
+        "duplicate_sim": 0.90,
     },
     "paths": {
         "catalog": "data/catalog.json",
@@ -88,6 +90,10 @@ class Config:
     @property
     def max_variants(self) -> int:
         return int(self.data["search"]["max_variants"])
+
+    @property
+    def duplicate_sim(self) -> float:
+        return float(self.data["search"]["duplicate_sim"])
 
     # --- paths ---
     @property

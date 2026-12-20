@@ -253,18 +253,27 @@ def write_links(ids: List[str], path: str) -> None:
 # --------------------------------------------------------------------------- #
 # Импорт карточек из JSON, собранного в браузере (если API WB заблокирован)   #
 # --------------------------------------------------------------------------- #
-def import_cards(cfg: Config, json_path: str, log=print) -> Catalog:
+def import_cards(cfg: Config, json_path: str, log=print, progress=None) -> Catalog:
     """Строит catalog.json из JSON-файла с полями id/name/link/image.
 
     Формат (массив объектов):
         [{"id": "123", "name": "Название", "link": "https://...",
           "image": "https://basket.../1.webp"}, ...]
     Поле image — ссылка на фото (скачивается) или image_path — локальный файл.
+
+    progress — необязательный ProgressBar: показывает ход импорта; предупреждения
+    печатаются над баром, чтобы не ломать отрисовку.
     """
     with open(json_path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     if isinstance(data, dict):
         data = data.get("items") or data.get("cards") or []
+
+    def warn(text: str) -> None:
+        if progress is not None:
+            progress.write(text)
+        else:
+            log(text)
 
     session = requests.Session()
     session.headers.update(_browser_headers())
@@ -272,11 +281,15 @@ def import_cards(cfg: Config, json_path: str, log=print) -> Catalog:
 
     catalog = Catalog()
     total = len(data)
+    if progress is not None:
+        progress.set_total(total)
     for n, c in enumerate(data, 1):
         link = c.get("link") or ""
         nm = str(c.get("id") or parse_nmid(link) or "")
         if not nm:
-            log(f"[{n}/{total}] пропуск (нет id)")
+            warn(f"[{n}/{total}] пропуск (нет id)")
+            if progress is not None:
+                progress.update(n)
             continue
         name = c.get("name") or ""
         img_name = f"{nm}.webp"
@@ -291,7 +304,7 @@ def import_cards(cfg: Config, json_path: str, log=print) -> Catalog:
                     fdst.write(fsrc.read())
                 ok = True
         if not ok:
-            log(f"[{n}/{total}] {nm}: фото не загружено (заполните вручную {img_name})")
+            warn(f"[{n}/{total}] {nm}: фото не загружено (заполните вручную {img_name})")
         catalog.append(
             CatalogItem(
                 id=nm,
@@ -302,7 +315,10 @@ def import_cards(cfg: Config, json_path: str, log=print) -> Catalog:
                 source=json_path,
             )
         )
-        log(f"[{n}/{total}] {nm}: {name[:60]}")
+        if progress is not None:
+            progress.update(n)
+        else:
+            log(f"[{n}/{total}] {nm}: {name[:60]}")
     catalog.save(cfg.catalog_path)
     log(f"Готово: {len(catalog)} карточек -> {cfg.catalog_path}")
     return catalog
